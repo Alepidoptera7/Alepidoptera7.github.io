@@ -5,19 +5,20 @@ tags: [single-cell, visualization, clustering, python, tutorial]
 math: true
 ---
 
-## Neighbour embeddings: the common framework
+## Nonlinear dimensionality reduction by neighbour embedding
 
-Let $$X = \{x_1, \dots, x_N\} \subset \mathbb{R}^D$$ be the data, here cells
-represented by their first $$D \approx 30$$–$$50$$ principal components. The
-aim is to find a low-dimensional configuration
-$$Y = \{y_1, \dots, y_N\} \subset \mathbb{R}^2$$ whose pairwise
-relationships resemble those in $$X$$. t-SNE and UMAP are both
-*neighbour-embedding* methods (Böhm, Berens & Kobak, 2022), and share three
-components:
+t-SNE and UMAP are nonlinear dimensionality-reduction methods. Let
+$$X = \{x_1, \dots, x_N\} \subset \mathbb{R}^D$$ be the data, here cells
+described by the expression of $$D$$ highly variable genes. Both methods
+seek a low-dimensional configuration
+$$Y = \{y_1, \dots, y_N\} \subset \mathbb{R}^d$$, with $$d \ll D$$ and
+most often $$d = 2$$, whose pairwise relationships resemble those in
+$$X$$. They belong to the family of *neighbour-embedding* methods (Böhm,
+Berens & Kobak, 2022), which share three components:
 
 1. a set of **input affinities** that describe, for each point, which other
    points are its near neighbours in $$\mathbb{R}^D$$;
-2. a **similarity kernel** in $$\mathbb{R}^2$$ that turns embedding distances
+2. a **similarity kernel** in $$\mathbb{R}^d$$ that turns embedding distances
    into comparable affinities;
 3. a **loss function** comparing the two. Its gradient decomposes into
    *attraction* between neighbours and *repulsion* between all pairs.
@@ -34,8 +35,8 @@ deliberately discard large ones, in the tradition of Isomap and locally linear
 embedding.
 
 Both losses are non-convex. The resulting embedding is therefore a local
-optimum that depends on the initialisation and the random seed, a point that
-becomes important when interpreting the plots.
+optimum that depends on the initialisation and the random seed, which limits
+how the resulting coordinates can be interpreted.
 
 ## t-SNE
 
@@ -161,7 +162,7 @@ Melville, 2018), makes the manifold hypothesis explicit. It assumes that:
 
 Real data are almost never sampled uniformly. UMAP resolves this by giving up
 a single global metric. Instead, it gives each point its own local metric,
-scaled so that, *from the point of view of each point*, the data look uniformly
+scaled so that, under each point's local metric, the data are uniformly
 distributed. In practice, distances around $$x_i$$ are measured in units of
 the distance to its $$k$$-th nearest neighbour: in dense regions a unit of
 distance is short, in sparse regions it is long. Under assumption 2, each
@@ -271,16 +272,16 @@ from PCA performs comparably.
 
 ## What can and cannot be inferred from an embedding
 
-The formulation above explains which features of a t-SNE or UMAP plot carry
-information.
+The formulation above determines which properties of t-SNE and UMAP
+coordinates reflect properties of the data.
 
 **Supported by the method:**
 - **Local neighbourhoods.** Both losses heavily penalise separating true
-  neighbours, so points plotted adjacent to one another are generally similar
-  in $$\mathbb{R}^D$$.
-- **Overlays.** Colouring the embedding by gene expression, sample, batch or
-  quality-control metrics shows how these variables relate to local
-  neighbourhood structure. This is the most reliable use of such plots.
+  neighbours, so points whose embedding coordinates are close are generally
+  neighbours in $$\mathbb{R}^D$$.
+- **Annotation.** Labelling embedded points with gene expression, sample,
+  batch or quality-control metrics shows how these variables vary across local
+  neighbourhoods. This is the most defensible use of an embedding.
 
 **Not supported by the method:**
 - **Cluster size and density.** The per-point bandwidths ($$\sigma_i$$)
@@ -301,9 +302,11 @@ information.
 Chari & Pachter (2023) quantified these distortions on single-cell data and
 argued against using two-dimensional embeddings for quantitative inference.
 
-> Treat t-SNE and UMAP as **maps for looking**, not as data for measuring.
-> Do the analysis (clustering, distances, trajectories) in the original or
-> PCA space, and use the 2D plot to show the results.
+> t-SNE and UMAP coordinates are the solution of an optimisation that
+> approximates neighbourhood relationships. They are suitable for displaying
+> results, not for measuring them. Clustering, distance calculations and
+> trajectory inference belong in the original high-dimensional space; the
+> two-dimensional embedding is then used to display their results.
 
 ## Example: PBMC 3k in scanpy
 
@@ -336,26 +339,27 @@ adata = adata[adata.obs["pct_counts_mt"] < 5].copy()
 sc.pp.normalize_total(adata, target_sum=1e4)
 sc.pp.log1p(adata)
 sc.pp.highly_variable_genes(adata, n_top_genes=2000)
+adata = adata[:, adata.var["highly_variable"]].copy()
 
-# PCA on the highly variable genes, then the neighbour graph on 30 PCs
-sc.tl.pca(adata, n_comps=50)
-sc.pp.neighbors(adata, n_neighbors=15, n_pcs=30)
+# Neighbour graph computed directly on the highly variable genes
+sc.pp.neighbors(adata, n_neighbors=15, use_rep="X")
 ```
 
 The neighbour graph built here is the foundation for UMAP **and** for
-clustering. Both use the same idea of "who is close to whom", computed in
-30-dimensional PCA space.
+clustering. Both use the same idea of "who is close to whom", computed on the
+2,000 highly variable genes.
 
 ### Cluster, then embed both ways
 
 ```python
-# Leiden clustering on the neighbour graph (not on the 2D plot!)
+# Leiden clustering on the high-dimensional neighbour graph,
+# not on embedding coordinates
 sc.tl.leiden(adata, resolution=0.5, flavor="igraph", n_iterations=2,
              directed=False, key_added="leiden_0.5")
 
-# The two embeddings, from the same 30 PCs
+# The two embeddings, from the same genes
 sc.tl.umap(adata)                       # uses the neighbour graph
-sc.tl.tsne(adata, n_pcs=30, perplexity=30)
+sc.tl.tsne(adata, use_rep="X", perplexity=30)
 
 fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
 sc.pl.tsne(adata, color="leiden_0.5", ax=axes[0], show=False,
@@ -370,22 +374,24 @@ The flavor, iteration and direction settings are given explicitly because
 scanpy's Leiden defaults are changing in its next major version. Being
 explicit keeps your results the same when you upgrade.
 
-You'll see the same clusters in both plots, since the colours come from one
-clustering, but arranged differently. Typically t-SNE gives evenly spaced
-blobs, while UMAP shows the T and NK cells as neighbouring groups and the
-monocytes and dendritic cells together elsewhere.
+Both embeddings carry the same cluster labels, because the labels come from
+a single clustering of the neighbour graph. The positions of the clusters
+differ. In t-SNE embeddings of these data the clusters are typically of
+similar size and evenly separated, whereas UMAP typically places the T and NK
+cell clusters adjacent to each other and the monocyte and dendritic cell
+clusters together.
 
 ### See how much the settings matter
 
-To make the point concrete, run both methods directly from the same PCA
-coordinates with different settings. These use scikit-learn and umap-learn
+To make the point concrete, run both methods directly on the same expression
+matrix with different settings. These use scikit-learn and umap-learn
 directly, so they work the same way regardless of scanpy version.
 
 ```python
 import umap
 from sklearn.manifold import TSNE
 
-X = adata.obsm["X_pca"][:, :30]
+X = adata.X.toarray()              # cells x highly variable genes
 labels = adata.obs["leiden_0.5"].cat.codes
 
 def show(ax, emb, title):
@@ -420,9 +426,11 @@ plt.tight_layout()
 plt.savefig("umap_seeds.png", dpi=150)
 ```
 
-The clusters don't change between these plots, because they come from one
-clustering run. Their sizes, spacing and positions do. That's the clearest
-demonstration that layout isn't evidence.
+The cluster labels are identical across these embeddings because they come
+from one clustering run. The size, separation and position of each cluster in
+the embedding change with the parameters and the seed. Relative position in
+an embedding is therefore not, on its own, evidence of a biological
+relationship.
 
 ### The same in Seurat
 
@@ -432,13 +440,13 @@ library(patchwork)
 
 pbmc <- NormalizeData(pbmc) |>
   FindVariableFeatures(nfeatures = 2000) |>
-  ScaleData() |>
-  RunPCA(npcs = 50)
+  ScaleData()
+hvg <- VariableFeatures(pbmc)
 
-pbmc <- FindNeighbors(pbmc, dims = 1:30)
+pbmc <- FindNeighbors(pbmc, features = hvg)
 pbmc <- FindClusters(pbmc, resolution = 0.5, algorithm = 4)   # 4 = Leiden
-pbmc <- RunUMAP(pbmc, dims = 1:30)
-pbmc <- RunTSNE(pbmc, dims = 1:30, perplexity = 30)
+pbmc <- RunUMAP(pbmc, features = hvg)
+pbmc <- RunTSNE(pbmc, features = hvg, perplexity = 30)
 
 DimPlot(pbmc, reduction = "tsne", label = TRUE) +
   DimPlot(pbmc, reduction = "umap", label = TRUE)
@@ -450,24 +458,24 @@ runs Leiden through the leidenbase R package, so no Python setup is needed.
 
 ## A practical logic for clustering
 
-### Rule 1: cluster in the data, not on the picture
+### Rule 1: cluster in the high-dimensional space, not on embedding coordinates
 
 Never use the t-SNE or UMAP coordinates as the input to clustering for your
 final results. For the reasons given in "What can and cannot be inferred from an embedding" above,
 those coordinates distort distances and densities, and change with the seed.
 Cluster on:
 
-- the **neighbour graph** built from PCA, as above; or
+- the **neighbour graph** built from the expression data, as above; or
 - a **batch-corrected representation** if you have several samples or
-  batches (e.g. Harmony on PCs, or scVI's latent space), so you don't get
-  clusters that are really just batches.
+  batches (e.g. Harmony or scVI), so you don't get clusters that are really
+  just batches.
 
 ### Rule 2: for single-cell data, use a graph and Leiden
 
 The standard approach, used by both scanpy and Seurat, is:
 
-1. Build a k-nearest-neighbour graph of cells in PCA space (`n_neighbors`
-   around 10–30, using about 20–50 PCs).
+1. Build a k-nearest-neighbour graph of cells from their expression profiles
+   (`n_neighbors` around 10–30).
 2. Find communities in that graph with the **Leiden** algorithm.
 
 Leiden (Traag, Waltman & van Eck, 2019) improves on the older Louvain
@@ -511,7 +519,7 @@ def subsample_stability(adata, res, frac=0.8, n_rounds=5):
         rng = np.random.default_rng(i)
         idx = rng.choice(adata.n_obs, int(frac * adata.n_obs), replace=False)
         sub = adata[idx].copy()
-        sc.pp.neighbors(sub, n_neighbors=15, n_pcs=30)
+        sc.pp.neighbors(sub, n_neighbors=15, use_rep="X")
         sc.tl.leiden(sub, resolution=res, flavor="igraph", n_iterations=2,
                      directed=False, key_added="sub")
         full = adata.obs[f"leiden_{res}"].iloc[idx]
@@ -570,10 +578,10 @@ sc.pl.umap(adata, color=["leiden_0.5", "total_counts", "pct_counts_mt"], ncols=3
 |:--|:--|:--|
 | Thousands of cells or more | kNN graph + Leiden | Tune resolution as above |
 | Bulk RNA-seq samples (tens to hundreds) | Hierarchical clustering on correlation of top variable genes | Shows structure at every level; pair it with a heatmap |
-| You know how many groups to expect, roughly round and similar in size | k-means on PCA | Fast; you must choose *k*; use silhouette scores to compare choices |
-| Groups of different shapes and densities, with outliers | HDBSCAN on PCA (tens of dimensions) | No *k* needed; labels outliers as noise; struggles in very high dimensions |
+| You know how many groups to expect, roughly round and similar in size | k-means | Fast; you must choose *k*; use silhouette scores to compare choices |
+| Groups of different shapes and densities, with outliers | HDBSCAN | No *k* needed; labels outliers as noise; struggles in very high dimensions |
 | You want a probability for each assignment | Gaussian mixture model | Choose the number of components with BIC |
-| Quick look at structure | Clustering on UMAP coordinates | For exploration only, never for final results |
+| Exploratory partitioning of an existing embedding | Clustering on UMAP coordinates | Inherits the embedding's distortions; not for final results |
 
 For bulk RNA-seq, here's a quick sample-level clustering in R, starting from
 the DESeq2 object (`dds`) built in my kallisto vs STAR post:
@@ -596,27 +604,27 @@ condition, you've learned something important before running any statistics.
 
 1. QC first: remove empty droplets, low-quality cells and doublets (e.g.
    scDblFinder, scrublet).
-2. Normalise, select variable genes, run PCA, and decide how many PCs to keep
-   (an elbow plot is fine).
+2. Normalise and select highly variable genes.
 3. If there are several samples or batches, integrate (Harmony, scVI) and
    cluster on the integrated space.
 4. Build the neighbour graph and run Leiden at several resolutions.
 5. Pick a resolution using splitting behaviour, subsample stability and,
    above all, marker genes.
 6. Annotate clusters with known markers; merge or subcluster as needed.
-7. Only then make the UMAP or t-SNE plot to *show* the result, coloured by
-   cluster, sample and key genes.
+7. Only then compute the t-SNE or UMAP embedding and use it to display the
+   results, annotated by cluster, sample and key genes.
 
 ## Summary
 
 - **t-SNE and UMAP** both preserve local neighbourhoods and both distort
   everything else. UMAP is faster and the usual default. With PCA
   initialisation, t-SNE does about as well on global structure.
-- **Don't measure on the plot.** Sizes, gaps, densities and axes aren't
-  meaningful. Colouring by genes, samples and QC metrics is.
-- **Cluster on the neighbour graph in PCA or integrated space** with Leiden,
-  and choose the resolution with stability checks and marker genes, not by how
-  the UMAP looks.
+- **Do not take measurements from embedding coordinates.** Cluster sizes,
+  distances between clusters, densities and axes are not meaningful.
+  Annotating the embedding with genes, samples and QC metrics is.
+- **Cluster on the neighbour graph in the high-dimensional (or integrated)
+  space** with Leiden, and choose the resolution with stability checks and
+  marker genes, not from the appearance of the embedding.
 
 ## References
 
